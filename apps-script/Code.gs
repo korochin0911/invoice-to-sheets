@@ -1,6 +1,19 @@
 const CONFIG = {
-  sheetName: 'Payments',
+  sheetName: '2026',
+  headerRow: 11,
   maxThreadsPerRun: 100,
+  excludedMerchants: [
+    'Amazon.co.jp',
+    'Amazonネットスーパー',
+    'Findy',
+    'Google Store',
+    'Mailer Xsolla',
+    'Microsoft Store',
+    'シラス',
+    'ヨドバシ・ドット・コム',
+    'お名前com',
+    'お名前.com'
+  ],
   defaultQuery: 'newer_than:90d (領収書 OR 支払い OR 支払 OR 請求 OR 購入 OR 注文 OR receipt OR invoice OR payment OR paid)',
   queryPropertyKey: 'PAYMENT_MAIL_QUERY',
   headers: [
@@ -9,6 +22,8 @@ const CONFIG = {
     'Merchant',
     'Amount',
     'Currency',
+    'Amount JPY',
+    'Exchange Rate',
     'Subject',
     'From',
     'Received At',
@@ -35,7 +50,7 @@ function onOpen() {
 function setupInvoiceToSheets() {
   const sheet = getOrCreatePaymentsSheet_();
   ensureHeaderRow_(sheet);
-  sheet.setFrozenRows(1);
+  sheet.setFrozenRows(CONFIG.headerRow);
   sheet.autoResizeColumns(1, CONFIG.headers.length);
   PropertiesService.getScriptProperties()
     .setProperty(CONFIG.queryPropertyKey, getPaymentMailQuery_());
@@ -62,6 +77,9 @@ function importPaymentsFromGmail() {
       if (!parsed.amount) {
         return;
       }
+      if (isExcludedMerchant_(parsed.merchant)) {
+        return;
+      }
 
       rows.push([
         now,
@@ -69,6 +87,8 @@ function importPaymentsFromGmail() {
         parsed.merchant,
         parsed.amount,
         parsed.currency,
+        '',
+        '',
         message.getSubject(),
         message.getFrom(),
         message.getDate(),
@@ -83,8 +103,16 @@ function importPaymentsFromGmail() {
   });
 
   if (rows.length > 0) {
-    sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, CONFIG.headers.length)
-      .setValues(rows);
+    const startRow = getNextDataRow_(sheet);
+    const rowsWithFormulas = rows.map((row, index) => {
+      const sheetRow = startRow + index;
+      row[5] = buildAmountJpyFormula_(sheetRow);
+      row[6] = buildExchangeRateFormula_(sheetRow);
+      return row;
+    });
+
+    sheet.getRange(startRow, 1, rowsWithFormulas.length, CONFIG.headers.length)
+      .setValues(rowsWithFormulas);
     formatPaymentsSheet_(sheet);
   }
 
@@ -140,44 +168,68 @@ function getOrCreatePaymentsSheet_() {
 }
 
 function ensureHeaderRow_(sheet) {
-  const current = sheet.getRange(1, 1, 1, CONFIG.headers.length).getValues()[0];
+  const current = sheet.getRange(CONFIG.headerRow, 1, 1, CONFIG.headers.length).getValues()[0];
   const needsHeader = CONFIG.headers.some((header, index) => current[index] !== header);
   if (needsHeader) {
-    sheet.getRange(1, 1, 1, CONFIG.headers.length).setValues([CONFIG.headers]);
-    sheet.getRange(1, 1, 1, CONFIG.headers.length).setFontWeight('bold');
+    sheet.getRange(CONFIG.headerRow, 1, 1, CONFIG.headers.length).setValues([CONFIG.headers]);
+    sheet.getRange(CONFIG.headerRow, 1, 1, CONFIG.headers.length).setFontWeight('bold');
   }
 }
 
 function formatPaymentsSheet_(sheet) {
   const lastRow = sheet.getLastRow();
-  if (lastRow < 2) {
+  const firstDataRow = CONFIG.headerRow + 1;
+  if (lastRow < firstDataRow) {
     return;
   }
-  sheet.getRange(2, 1, lastRow - 1, 1).setNumberFormat('yyyy-mm-dd hh:mm');
-  sheet.getRange(2, 2, lastRow - 1, 1).setNumberFormat('yyyy-mm-dd');
-  sheet.getRange(2, 4, lastRow - 1, 1).setNumberFormat('#,##0.00');
-  sheet.getRange(2, 8, lastRow - 1, 1).setNumberFormat('yyyy-mm-dd hh:mm');
+  const dataRowCount = lastRow - CONFIG.headerRow;
+  sheet.getRange(firstDataRow, 1, dataRowCount, 1).setNumberFormat('yyyy-mm-dd hh:mm');
+  sheet.getRange(firstDataRow, 2, dataRowCount, 1).setNumberFormat('yyyy-mm-dd');
+  sheet.getRange(firstDataRow, 4, dataRowCount, 1).setNumberFormat('#,##0.00');
+  sheet.getRange(firstDataRow, 6, dataRowCount, 1).setNumberFormat('#,##0');
+  sheet.getRange(firstDataRow, 7, dataRowCount, 1).setNumberFormat('0.0000');
+  sheet.getRange(firstDataRow, 10, dataRowCount, 1).setNumberFormat('yyyy-mm-dd hh:mm');
   sheet.autoResizeColumns(1, CONFIG.headers.length);
 }
 
 function loadKnownMessageIds_(sheet) {
   const messageIdColumn = CONFIG.headers.indexOf('Message ID') + 1;
   const lastRow = sheet.getLastRow();
-  if (lastRow < 2) {
+  const firstDataRow = CONFIG.headerRow + 1;
+  if (lastRow < firstDataRow) {
     return new Set();
   }
 
   return new Set(
-    sheet.getRange(2, messageIdColumn, lastRow - 1, 1)
+    sheet.getRange(firstDataRow, messageIdColumn, lastRow - CONFIG.headerRow, 1)
       .getValues()
       .flat()
       .filter(Boolean)
   );
 }
 
+function getNextDataRow_(sheet) {
+  return Math.max(sheet.getLastRow() + 1, CONFIG.headerRow + 1);
+}
+
+function buildAmountJpyFormula_(rowNumber) {
+  return `=IF(E${rowNumber}="USD",D${rowNumber}*GOOGLEFINANCE("CURRENCY:USDJPY"),IF(E${rowNumber}="JPY",D${rowNumber},""))`;
+}
+
+function buildExchangeRateFormula_(rowNumber) {
+  return `=IF(E${rowNumber}="USD",GOOGLEFINANCE("CURRENCY:USDJPY"),IF(E${rowNumber}="JPY",1,""))`;
+}
+
 function getPaymentMailQuery_() {
   return PropertiesService.getScriptProperties()
     .getProperty(CONFIG.queryPropertyKey) || CONFIG.defaultQuery;
+}
+
+function isExcludedMerchant_(merchant) {
+  const normalizedMerchant = normalizeText_(merchant || '').toLowerCase();
+  return CONFIG.excludedMerchants.some(excluded =>
+    normalizedMerchant.includes(normalizeText_(excluded).toLowerCase())
+  );
 }
 
 function extractPaymentDetails_(message) {
