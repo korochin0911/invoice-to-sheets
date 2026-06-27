@@ -1,34 +1,72 @@
 # セットアップ手順
 
-## 1. スプレッドシートを作成
+## 1. 依存パッケージをインストール
 
-Google スプレッドシートを新規作成し、任意の名前を付けます。
+```bash
+npm install
+```
 
-## 2. Apps Script を開く
+## 2. clasp にログイン
 
-スプレッドシートのメニューから `拡張機能` > `Apps Script` を開きます。
+```bash
+npm run clasp:login
+```
 
-## 3. コードを配置
+ブラウザで Google アカウントの認証が開きます。
 
-このリポジトリの `apps-script/Code.gs` を Apps Script エディタの `Code.gs` に貼り付けます。
+## 3. Apps Script プロジェクトを用意
 
-`appsscript.json` を表示できない場合は、Apps Script エディタの設定で「appsscript.json マニフェスト ファイルをエディタで表示する」をオンにしてください。
+新規作成する場合:
 
-その後、このリポジトリの `apps-script/appsscript.json` を Apps Script 側の `appsscript.json` に貼り付けます。
+```bash
+npm run clasp:create
+```
 
-## 4. 初期化
+既存の Apps Script プロジェクトを使う場合:
+
+1. `.clasp.json.example` を `.clasp.json` にコピーします。
+2. Apps Script エディタのプロジェクト設定でスクリプト ID を確認します。
+3. `.clasp.json` の `scriptId` に貼り付けます。
+
+`.clasp.json` は Git 管理しません。
+
+## 4. Apps Script に反映
+
+```bash
+npm run clasp:push
+```
+
+このリポジトリでは `.clasp.json` の `rootDir` を `apps-script` にするため、`apps-script/Code.gs` と `apps-script/appsscript.json` だけが Apps Script 側へアップロードされます。
+
+## 5. 初期化
+
+Apps Script エディタを開きます。
+
+```bash
+npm run clasp:open
+```
 
 Apps Script エディタで `setupInvoiceToSheets` を選択して実行します。
 
 初回実行時は Gmail とスプレッドシートへのアクセス許可が求められます。
 
-## 5. 取り込み
+## 6. 取り込み
 
 Apps Script エディタで `importPaymentsFromGmail` を実行します。
 
 またはスプレッドシートを再読み込みし、メニューの `Invoice to Sheets` > `Gmail から取り込み` を選択します。
 
-## 6. 検索条件を変更する
+## 7. デプロイ
+
+必要に応じて Apps Script のデプロイを作成します。
+
+```bash
+npm run clasp:deploy
+```
+
+単にスプレッドシートのコンテナバインドスクリプトとして使うだけなら、通常は `clasp:push` の後に関数を実行すれば使えます。
+
+## 8. 検索条件を変更する
 
 スプレッドシートのメニューから `Invoice to Sheets` > `検索クエリを設定` を選ぶと、現在の検索クエリを上書きできます。
 
@@ -52,7 +90,7 @@ newer_than:90d (領収書 OR 支払い OR 支払 OR 請求 OR 購入 OR 注文 O
 newer_than:30d (from:amazon.co.jp OR from:stripe.com OR 領収書 OR receipt)
 ```
 
-## 7. 自動実行
+## 9. 自動実行
 
 `installDailyTrigger` を実行すると、毎日 7 時台に自動取り込みします。
 

@@ -1,7 +1,10 @@
 const CONFIG = {
   sheetName: '2026',
   headerRow: 11,
-  maxThreadsPerRun: 100,
+  importStartDate: new Date(2026, 4, 1),
+  batchSize: 100,
+  maxThreadsPerRun: 1000,
+  maxDailyThreadsPerRun: 200,
   excludedMerchants: [
     'Amazon.co.jp',
     'Amazonネットスーパー',
@@ -14,7 +17,8 @@ const CONFIG = {
     'お名前com',
     'お名前.com'
   ],
-  defaultQuery: 'newer_than:90d (領収書 OR 支払い OR 支払 OR 請求 OR 購入 OR 注文 OR receipt OR invoice OR payment OR paid)',
+  defaultQuery: 'after:2026/5/1 (領収書 OR 支払い OR 支払 OR 請求 OR 購入 OR 注文 OR receipt OR invoice OR payment OR paid)',
+  dailyQuery: 'newer_than:14d (領収書 OR 支払い OR 支払 OR 請求 OR 購入 OR 注文 OR receipt OR invoice OR payment OR paid)',
   queryPropertyKey: 'PAYMENT_MAIL_QUERY',
   headers: [
     'Imported At',
@@ -36,15 +40,19 @@ const CONFIG = {
 };
 
 function onOpen() {
-  SpreadsheetApp.getUi()
-    .createMenu('Invoice to Sheets')
-    .addItem('Gmail から取り込み', 'importPaymentsFromGmail')
-    .addItem('初期化', 'setupInvoiceToSheets')
-    .addItem('検索クエリを設定', 'configurePaymentMailQuery')
-    .addSeparator()
-    .addItem('毎日実行トリガーを作成', 'installDailyTrigger')
-    .addItem('取り込みトリガーを削除', 'deleteImportTriggers')
-    .addToUi();
+  try {
+    SpreadsheetApp.getUi()
+      .createMenu('Invoice to Sheets')
+      .addItem('Gmail から取り込み', 'importPaymentsFromGmail')
+      .addItem('初期化', 'setupInvoiceToSheets')
+      .addItem('検索クエリを設定', 'configurePaymentMailQuery')
+      .addSeparator()
+      .addItem('毎日実行トリガーを作成', 'installDailyTrigger')
+      .addItem('取り込みトリガーを削除', 'deleteImportTriggers')
+      .addToUi();
+  } catch (error) {
+    Logger.log('Skipped menu creation: ' + error.message);
+  }
 }
 
 function setupInvoiceToSheets() {
@@ -53,21 +61,32 @@ function setupInvoiceToSheets() {
   sheet.setFrozenRows(CONFIG.headerRow);
   sheet.autoResizeColumns(1, CONFIG.headers.length);
   PropertiesService.getScriptProperties()
-    .setProperty(CONFIG.queryPropertyKey, getPaymentMailQuery_());
+    .setProperty(CONFIG.queryPropertyKey, CONFIG.defaultQuery);
 }
 
 function importPaymentsFromGmail() {
+  return importPaymentsFromGmail_(getPaymentMailQuery_(), CONFIG.maxThreadsPerRun);
+}
+
+function importRecentPaymentsFromGmail() {
+  return importPaymentsFromGmail_(CONFIG.dailyQuery, CONFIG.maxDailyThreadsPerRun);
+}
+
+function importPaymentsFromGmail_(query, maxThreadsPerRun) {
   const sheet = getOrCreatePaymentsSheet_();
   ensureHeaderRow_(sheet);
 
-  const query = getPaymentMailQuery_();
-  const threads = GmailApp.search(query, 0, CONFIG.maxThreadsPerRun);
+  const threads = searchGmailThreads_(query, maxThreadsPerRun);
   const knownMessageIds = loadKnownMessageIds_(sheet);
   const now = new Date();
   const rows = [];
 
   threads.forEach(thread => {
     thread.getMessages().forEach(message => {
+      if (message.getDate() < CONFIG.importStartDate) {
+        return;
+      }
+
       const messageId = message.getId();
       if (knownMessageIds.has(messageId)) {
         return;
@@ -113,8 +132,11 @@ function importPaymentsFromGmail() {
 
     sheet.getRange(startRow, 1, rowsWithFormulas.length, CONFIG.headers.length)
       .setValues(rowsWithFormulas);
-    formatPaymentsSheet_(sheet);
   }
+
+  sortPaymentsSheet_(sheet);
+  refreshCurrencyFormulas_(sheet);
+  formatPaymentsSheet_(sheet);
 
   return {
     query: query,
@@ -148,7 +170,7 @@ function configurePaymentMailQuery() {
 
 function installDailyTrigger() {
   deleteImportTriggers();
-  ScriptApp.newTrigger('importPaymentsFromGmail')
+  ScriptApp.newTrigger('importRecentPaymentsFromGmail')
     .timeBased()
     .everyDays(1)
     .atHour(7)
@@ -156,9 +178,22 @@ function installDailyTrigger() {
 }
 
 function deleteImportTriggers() {
+  const handlerNames = ['importPaymentsFromGmail', 'importRecentPaymentsFromGmail'];
   ScriptApp.getProjectTriggers()
-    .filter(trigger => trigger.getHandlerFunction() === 'importPaymentsFromGmail')
+    .filter(trigger => handlerNames.includes(trigger.getHandlerFunction()))
     .forEach(trigger => ScriptApp.deleteTrigger(trigger));
+}
+
+function searchGmailThreads_(query, maxThreadsPerRun) {
+  const threads = [];
+  for (let start = 0; start < maxThreadsPerRun; start += CONFIG.batchSize) {
+    const batch = GmailApp.search(query, start, CONFIG.batchSize);
+    threads.push(...batch);
+    if (batch.length < CONFIG.batchSize) {
+      break;
+    }
+  }
+  return threads;
 }
 
 function getOrCreatePaymentsSheet_() {
@@ -190,6 +225,38 @@ function formatPaymentsSheet_(sheet) {
   sheet.getRange(firstDataRow, 7, dataRowCount, 1).setNumberFormat('0.0000');
   sheet.getRange(firstDataRow, 10, dataRowCount, 1).setNumberFormat('yyyy-mm-dd hh:mm');
   sheet.autoResizeColumns(1, CONFIG.headers.length);
+}
+
+function sortPaymentsSheet_(sheet) {
+  const lastRow = sheet.getLastRow();
+  const firstDataRow = CONFIG.headerRow + 1;
+  if (lastRow < firstDataRow) {
+    return;
+  }
+
+  sheet.getRange(firstDataRow, 1, lastRow - CONFIG.headerRow, CONFIG.headers.length)
+    .sort([
+      { column: 2, ascending: false },
+      { column: 10, ascending: false }
+    ]);
+}
+
+function refreshCurrencyFormulas_(sheet) {
+  const lastRow = sheet.getLastRow();
+  const firstDataRow = CONFIG.headerRow + 1;
+  if (lastRow < firstDataRow) {
+    return;
+  }
+
+  const dataRowCount = lastRow - CONFIG.headerRow;
+  const formulas = [];
+  for (let row = firstDataRow; row <= lastRow; row += 1) {
+    formulas.push([
+      buildAmountJpyFormula_(row),
+      buildExchangeRateFormula_(row)
+    ]);
+  }
+  sheet.getRange(firstDataRow, 6, dataRowCount, 2).setFormulas(formulas);
 }
 
 function loadKnownMessageIds_(sheet) {

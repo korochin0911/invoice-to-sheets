@@ -14,6 +14,8 @@ Gmail から支払・請求・領収書メールを検索し、支払情報を G
 ## ファイル構成
 
 ```text
+.clasp.json.example
+package.json
 apps-script/
   Code.gs
   appsscript.json
@@ -23,11 +25,38 @@ docs/
 
 ## 最短セットアップ
 
-1. Google スプレッドシートを新規作成します。
-2. メニューから `拡張機能` > `Apps Script` を開きます。
-3. `apps-script/Code.gs` の内容を Apps Script エディタの `Code.gs` に貼り付けます。
-4. `apps-script/appsscript.json` の内容を Apps Script エディタの `appsscript.json` に貼り付けます。
-5. `setupInvoiceToSheets()` を実行して初期化します。
+1. 依存パッケージをインストールします。
+
+   ```bash
+   npm install
+   ```
+
+2. clasp で Google にログインします。
+
+   ```bash
+   npm run clasp:login
+   ```
+
+3. Apps Script プロジェクトを作成します。
+
+   ```bash
+   npm run clasp:create
+   ```
+
+   既存の Apps Script プロジェクトを使う場合は、`.clasp.json.example` を `.clasp.json` にコピーし、`scriptId` を設定してください。
+
+4. Apps Script に反映します。
+
+   ```bash
+   npm run clasp:push
+   ```
+
+5. Apps Script エディタを開き、`setupInvoiceToSheets()` を実行して初期化します。
+
+   ```bash
+   npm run clasp:open
+   ```
+
 6. `importPaymentsFromGmail()` を実行します。
 
 詳しい手順は [docs/setup.md](docs/setup.md) を参照してください。
@@ -45,3 +74,5 @@ newer_than:90d (領収書 OR 支払い OR 支払 OR 請求 OR 購入 OR 注文 O
 ## 注意
 
 この MVP はメール本文を正規表現で解析します。Amazon、Stripe、カード会社、SaaS などメール形式が多い場合は、送信元ごとの抽出ルールや AI による構造化抽出を追加すると精度を上げられます。
+
+`.clasp.json` と `.clasprc.json` はローカルの認証情報や Apps Script プロジェクト ID を含むため、Git には含めません。
